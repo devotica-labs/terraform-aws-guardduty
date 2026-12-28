@@ -91,8 +91,153 @@ make readme    # regenerate the terraform-docs block below
 ```
 
 <!-- BEGIN_TF_DOCS -->
-<!-- terraform-docs regenerates this block via `make readme` / CI. Inputs and
-     outputs are documented in variables.tf and outputs.tf. -->
+
+
+## Usage
+
+### Basic
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# Uses local path during development.
+# Change to Registry source after first release:
+#   source  = "devotica-labs/guardduty/aws"
+#   version = "~> 0.1"
+
+module "guardduty" {
+  source = "../.."
+
+  # Detector name/tags compose to: dvtca-sandbox-security
+  namespace = "dvtca"
+  stage     = "sandbox"
+  name      = "security"
+
+  # Fintech defaults cover the rest: the detector is enabled, findings publish
+  # every FIFTEEN_MINUTES, and every protection feature that needs no extra
+  # configuration is ENABLED (S3 data events, EKS audit logs, EBS malware
+  # protection, RDS login events, Lambda network logs).
+
+  tags = {
+    Environment = "sandbox"
+    Project     = "terraform-aws-guardduty"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-guardduty"
+  }
+}
+```
+
+### Complete
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# A production detector with every no-extra-config protection enabled and
+# findings exported to a central security-logging S3 bucket, encrypted with a
+# customer-managed KMS key (both are required together for finding export).
+module "guardduty" {
+  source = "../.."
+
+  namespace = "dvtca"
+  stage     = "prod"
+  name      = "security"
+
+  enable                       = true
+  finding_publishing_frequency = "FIFTEEN_MINUTES"
+
+  # Explicit feature map (mirrors the module default). Runtime monitoring is
+  # omitted here because it requires its own additional_configuration block.
+  features = {
+    S3_DATA_EVENTS         = "ENABLED"
+    EKS_AUDIT_LOGS         = "ENABLED"
+    EBS_MALWARE_PROTECTION = "ENABLED"
+    RDS_LOGIN_EVENTS       = "ENABLED"
+    LAMBDA_NETWORK_LOGS    = "ENABLED"
+  }
+
+  # Export findings to a central S3 bucket, encrypted with a CMK.
+  publishing_s3_arn  = "arn:aws:s3:::dvtca-prod-security-findings"
+  publishing_kms_arn = "arn:aws:kms:ap-south-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+
+  tags = {
+    Environment = "prod"
+    Project     = "terraform-aws-guardduty"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-guardduty"
+  }
+}
+```
+
+## Requirements
+
+| Name | Version |
+|------|---------|
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.7.0, < 2.0.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.44 |
+## Providers
+
+| Name | Version |
+|------|---------|
+| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.44 |
+## Resources
+
+| Name | Type |
+|------|------|
+| [aws_guardduty_detector.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/guardduty_detector) | resource |
+| [aws_guardduty_detector_feature.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/guardduty_detector_feature) | resource |
+| [aws_guardduty_publishing_destination.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/guardduty_publishing_destination) | resource |
+## Inputs
+
+| Name | Description | Type | Default | Required |
+|------|-------------|------|---------|:--------:|
+| <a name="input_attributes"></a> [attributes](#input\_attributes) | Additional attributes appended to the id (e.g. ["workers"]). | `list(string)` | `[]` | no |
+| <a name="input_delimiter"></a> [delimiter](#input\_delimiter) | Delimiter joining the id segments. | `string` | `"-"` | no |
+| <a name="input_enable"></a> [enable](#input\_enable) | Whether the GuardDuty detector is active. true (default) turns threat detection on; false creates a suspended detector. Distinct from the module-level `enabled`, which is a create-nothing no-op switch. | `bool` | `true` | no |
+| <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to make this module a no-op (create nothing). | `bool` | `true` | no |
+| <a name="input_environment"></a> [environment](#input\_environment) | Environment segment (e.g. a short region code). | `string` | `null` | no |
+| <a name="input_features"></a> [features](#input\_features) | Map of GuardDuty detector-feature name to status (ENABLED or DISABLED). Defaults enable every protection that needs no additional\_configuration block. Runtime-monitoring features (EKS\_RUNTIME\_MONITORING, RUNTIME\_MONITORING) require their own additional\_configuration and are intentionally omitted from the default; add them here only alongside that configuration. | `map(string)` | <pre>{<br/>  "EBS_MALWARE_PROTECTION": "ENABLED",<br/>  "EKS_AUDIT_LOGS": "ENABLED",<br/>  "LAMBDA_NETWORK_LOGS": "ENABLED",<br/>  "RDS_LOGIN_EVENTS": "ENABLED",<br/>  "S3_DATA_EVENTS": "ENABLED"<br/>}</pre> | no |
+| <a name="input_finding_publishing_frequency"></a> [finding\_publishing\_frequency](#input\_finding\_publishing\_frequency) | How often GuardDuty publishes updated findings: FIFTEEN\_MINUTES (fintech default — fastest), ONE\_HOUR, or SIX\_HOURS. Ignored for member accounts (the delegated admin controls it). | `string` | `"FIFTEEN_MINUTES"` | no |
+| <a name="input_id_length_limit"></a> [id\_length\_limit](#input\_id\_length\_limit) | Truncate the composed id to at most this many characters. 0 means no limit. | `number` | `0` | no |
+| <a name="input_label_order"></a> [label\_order](#input\_label\_order) | Order of the label segments used to build the id. Allowed keys: namespace, environment, stage, name, attributes. | `list(string)` | <pre>[<br/>  "namespace",<br/>  "environment",<br/>  "stage",<br/>  "name",<br/>  "attributes"<br/>]</pre> | no |
+| <a name="input_label_value_case"></a> [label\_value\_case](#input\_label\_value\_case) | Case applied to the composed id: lower, upper, or none. | `string` | `"lower"` | no |
+| <a name="input_name"></a> [name](#input\_name) | Solution / base name (e.g. "app"). | `string` | `null` | no |
+| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace / org prefix (e.g. "dvtca"). | `string` | `null` | no |
+| <a name="input_publishing_kms_arn"></a> [publishing\_kms\_arn](#input\_publishing\_kms\_arn) | ARN of the customer-managed KMS key GuardDuty uses to encrypt exported findings. Required when publishing\_s3\_arn is set. | `string` | `null` | no |
+| <a name="input_publishing_s3_arn"></a> [publishing\_s3\_arn](#input\_publishing\_s3\_arn) | ARN of the S3 bucket that GuardDuty exports findings to. Null (default) disables finding export. When set, publishing\_kms\_arn must also be supplied. | `string` | `null` | no |
+| <a name="input_regex_replace_chars"></a> [regex\_replace\_chars](#input\_regex\_replace\_chars) | Regex (in /.../ form) of characters stripped from each id segment. | `string` | `"/[^-a-zA-Z0-9]/"` | no |
+| <a name="input_stage"></a> [stage](#input\_stage) | Stage / account segment (e.g. "prod"). | `string` | `null` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Additional tags merged onto every taggable resource. | `map(string)` | `{}` | no |
+## Outputs
+
+| Name | Description |
+|------|-------------|
+| <a name="output_account_id"></a> [account\_id](#output\_account\_id) | The AWS account ID the detector belongs to (null when the module is disabled). |
+| <a name="output_detector_arn"></a> [detector\_arn](#output\_detector\_arn) | The ARN of the GuardDuty detector (null when the module is disabled). |
+| <a name="output_detector_id"></a> [detector\_id](#output\_detector\_id) | The GuardDuty detector ID (null when the module is disabled). |
 <!-- END_TF_DOCS -->
 
 ## License
